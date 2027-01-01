@@ -1,55 +1,35 @@
-import json
-import os
-import tempfile
 import unittest
 
-from account_rotation import select_rotating_account
+from account_rotation import ACCOUNT_COUNT, get_all_accounts
 
 
-class AccountRotationTests(unittest.TestCase):
+class GetAllAccountsTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.state_dir = self.temp.name
         self.env = {}
-        for number in range(1, 4):
+        for number in range(1, ACCOUNT_COUNT + 1):
             self.env[f"SITE_USERNAME_{number}"] = f"user-{number}"
             self.env[f"SITE_PASSWORD_{number}"] = f"password-{number}"
 
-    def tearDown(self):
-        self.temp.cleanup()
+    def test_returns_all_three_accounts_in_order(self):
+        accounts = get_all_accounts(self.env)
+        self.assertEqual(
+            accounts,
+            [
+                (1, "user-1", "password-1"),
+                (2, "user-2", "password-2"),
+                (3, "user-3", "password-3"),
+            ],
+        )
 
-    def test_round_robin_persists_and_wraps(self):
-        selected = []
-        for _ in range(12):
-            selected.append(select_rotating_account(self.env, self.state_dir))
-
-        expected = [1, 2, 3] * 4
-        self.assertEqual([entry[0] for entry in selected], expected)
-        self.assertEqual([entry[1] for entry in selected], [f"user-{n}" for n in expected])
-        self.assertEqual([entry[2] for entry in selected], [f"password-{n}" for n in expected])
-
-        cursor_path = os.path.join(self.state_dir, "account_rotation.json")
-        with open(cursor_path, "r", encoding="utf-8") as file:
-            self.assertEqual(json.load(file), {"next_account": 1})
-        with open(cursor_path, "r", encoding="utf-8") as file:
-            saved = file.read()
-        self.assertNotIn("user-", saved)
-        self.assertNotIn("password-", saved)
-
-    def test_missing_secret_fails_without_advancing(self):
+    def test_missing_secret_fails(self):
         del self.env["SITE_PASSWORD_2"]
         with self.assertRaisesRegex(ValueError, "SITE_PASSWORD_2"):
-            select_rotating_account(self.env, self.state_dir)
-        self.assertFalse(os.path.exists(os.path.join(self.state_dir, "account_rotation.json")))
+            get_all_accounts(self.env)
 
-    def test_invalid_cursor_fails_closed(self):
-        cursor_path = os.path.join(self.state_dir, "account_rotation.json")
-        with open(cursor_path, "w", encoding="utf-8") as file:
-            file.write('{"next_account": 4}\n')
-        with self.assertRaisesRegex(ValueError, "Invalid next_account"):
-            select_rotating_account(self.env, self.state_dir)
-        with open(cursor_path, "r", encoding="utf-8") as file:
-            self.assertEqual(json.load(file), {"next_account": 4})
+    def test_missing_username_fails(self):
+        self.env["SITE_USERNAME_3"] = ""
+        with self.assertRaisesRegex(ValueError, "SITE_USERNAME_3"):
+            get_all_accounts(self.env)
 
 
 if __name__ == "__main__":

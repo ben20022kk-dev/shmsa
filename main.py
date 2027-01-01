@@ -3,10 +3,11 @@ import re
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
-from account_rotation import select_rotating_account
+from account_rotation import get_all_accounts
 from browser_sender import BrowserSender
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -14,8 +15,9 @@ STATE_DIR = os.path.join(ROOT, "state")
 os.makedirs(STATE_DIR, exist_ok=True)
 LINKS_PATH = os.path.join(STATE_DIR, "telegram_links.txt")
 PROCESSED_PATH = os.path.join(STATE_DIR, "processed_links.txt")
-TARGET_CHANNEL = "shmsannews"
-START_AFTER_POST_ID = 3690
+TARGET_CHANNEL = "aljnoubvoice"
+# 0 = process every currently visible post of the new channel on first run.
+START_AFTER_POST_ID = 0
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -107,29 +109,50 @@ def remove_from_queue(links):
     write_lines(LINKS_PATH, remaining)
 
 
-def run_browser_send(sender, links):
+def _send_one_account(args):
+    """Send one link with one account in its own browser session."""
+    account_number, username, password, link = args
+    try:
+        with BrowserSender(username, password) as sender:
+            status = sender(link)
+    except Exception as error:
+        log(f"⚠️ الحساب {account_number}: تعذر تنفيذ الرابط {link} ({type(error).__name__}: {error})")
+        return account_number, "fail"
+    if status == "ok":
+        log(f"✅ الحساب {account_number}: نجح الرابط {link}")
+    elif status == "fatal":
+        log(f"⏹️ الحساب {account_number}: توقف عند الرابط {link} — تحقق من بيانات الدخول أو الرصيد.")
+    else:
+        log(f"⚠️ الحساب {account_number}: لم ينجح الرابط {link} عبر الموقع.")
+    return account_number, status
+
+
+def run_browser_send_parallel(accounts, links):
+    """Process links newest-first; for each link all accounts run in parallel.
+
+    Order per user requirement: link1 (accounts 1+2+3 together), then link2,
+    then link3, ... Each account opens its own browser session (Playwright
+    sync API is thread-affine, so every session lives entirely in one worker
+    thread via ThreadPoolExecutor).
+    """
     if not links:
         log("💤 لا توجد روابط جديدة للتنفيذ.")
         return 0
     failures = 0
     processed_count = 0
     for link in links:
-        log(f"معالجة رابط جديد: {link}")
+        log(f"معالجة رابط جديد بالتوازي (3 حسابات): {link}")
         processed_count += 1
-        try:
-            status = sender(link)
-        except Exception as error:
-            log(f"⚠️ تعذر تنفيذ الرابط ({type(error).__name__}: {error})")
-            status = "fail"
-        if status == "ok":
-            log("✅ نجح الرابط.")
-        elif status == "fatal":
-            log("⏹️ توقف: تحقق من بيانات الدخول أو الرصيد.")
-            failures += 1
-            break
-        else:
-            log("⚠️ لم ينجح الطلب عبر الموقع.")
-            failures += 1
+        tasks = [
+            (account_number, username, password, link)
+            for account_number, username, password in accounts
+        ]
+        with ThreadPoolExecutor(max_workers=len(tasks)) as executor:
+            results = list(executor.map(_send_one_account, tasks))
+        link_failures = sum(1 for _, status in results if status != "ok")
+        failures += link_failures
+        ok_count = len(results) - link_failures
+        log(f"اكتمل الرابط {link}: نجح {ok_count}/{len(results)} حسابات.")
     remove_from_queue(links[:processed_count])
     log(f"انتهى التشغيل بعد معالجة {processed_count} روابط جديدة.")
     return 1 if failures else 0
@@ -146,17 +169,16 @@ def main():
         return 0
 
     try:
-        account_number, username, password = select_rotating_account(os.environ, STATE_DIR)
+        accounts = get_all_accounts(os.environ)
     except (OSError, ValueError) as error:
-        log(f"❌ تعذر اختيار الحساب؛ تحقق من الأسرار وحالة account_rotation.json: {error}")
+        log(f"❌ تعذر قراءة الحسابات؛ تحقق من الأسرار الستة: {error}")
         return 1
 
     log(
         f"🚀 تشغيل shmsa | القناة: @{TARGET_CHANNEL} | "
-        f"الحساب رقم {account_number} من 3 | {len(links)} روابط جديدة"
+        f"الحسابات 1+2+3 بالتوازي لكل رابط | {len(links)} روابط جديدة"
     )
-    with BrowserSender(username, password) as sender:
-        return run_browser_send(sender, links)
+    return run_browser_send_parallel(accounts, links)
 
 
 if __name__ == "__main__":

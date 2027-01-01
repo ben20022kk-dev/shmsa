@@ -5,14 +5,35 @@ from unittest.mock import patch
 
 import main
 
+ACCOUNTS = [
+    (1, "user-1", "password-1"),
+    (2, "user-2", "password-2"),
+    (3, "user-3", "password-3"),
+]
+CH = "aljnoubvoice"
+
+
+def link(number):
+    return f"https://t.me/{CH}/{number}"
+
 
 class FakeSender:
-    def __init__(self, status="ok"):
-        self.status = status
-        self.calls = []
+    """Mimics BrowserSender context-manager usage in _send_one_account."""
 
-    def __call__(self, link):
-        self.calls.append(link)
+    def __init__(self, username, password, status="ok", calls=None):
+        self.username = username
+        self.password = password
+        self.status = status
+        self.calls = calls if calls is not None else []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def __call__(self, sent_link):
+        self.calls.append((self.username, sent_link))
         return self.status
 
 
@@ -30,105 +51,68 @@ class BatchProcessingTests(unittest.TestCase):
         main.LINKS_PATH, main.PROCESSED_PATH = self.old_paths
         self.temp.cleanup()
 
-    def test_fetch_links_filters_boundary_and_sorts_newest_first(self):
+    def test_fetch_links_sorts_newest_first(self):
         class Response:
             status_code = 200
             text = " ".join(
-                f"/shmsannews/{number}"
-                for number in (3690, 3692, 3691, 3381, 3693)
+                f"/{CH}/{number}" for number in (10041, 10043, 10042, 10047)
             )
 
         with patch.object(main.requests, "get", return_value=Response()):
             self.assertEqual(
                 main.fetch_links(),
-                [
-                    "https://t.me/shmsannews/3693",
-                    "https://t.me/shmsannews/3692",
-                    "https://t.me/shmsannews/3691",
-                ],
+                [link(10047), link(10043), link(10042), link(10041)],
             )
 
-    def test_first_run_processes_all_new_links_newest_first(self):
-        batch = [
-            "https://t.me/shmsannews/3692",
-            "https://t.me/shmsannews/3694",
-            "https://t.me/shmsannews/3691",
-            "https://t.me/shmsannews/3690",
-        ]
+    def test_first_run_processes_all_links_newest_first(self):
+        batch = [link(10042), link(10044), link(10041)]
         with patch.object(main, "fetch_links", return_value=batch):
             selected = main.pull_once()
-        expected = [
-            "https://t.me/shmsannews/3694",
-            "https://t.me/shmsannews/3692",
-            "https://t.me/shmsannews/3691",
-        ]
-        sender = FakeSender()
-        self.assertEqual(selected, expected)
-        self.assertEqual(main.run_browser_send(sender, selected), 0)
-        self.assertEqual(sender.calls, expected)
-        self.assertEqual(main.read_lines(main.LINKS_PATH), [])
+        self.assertEqual(selected, [link(10044), link(10042), link(10041)])
 
-    def test_next_run_processes_only_new_links_after_previous_batch(self):
-        first = [
-            "https://t.me/shmsannews/3692",
-            "https://t.me/shmsannews/3691",
-        ]
-        second = [
-            "https://t.me/shmsannews/3695",
-            "https://t.me/shmsannews/3694",
-        ]
+    def test_next_run_processes_only_new_links(self):
+        first = [link(10042), link(10041)]
+        second = [link(10044), link(10043)]
         with patch.object(main, "fetch_links", return_value=first):
-            selected_first = main.pull_once()
-        first_sender = FakeSender()
-        main.run_browser_send(first_sender, selected_first)
+            self.assertEqual(main.pull_once(), [link(10042), link(10041)])
         with patch.object(main, "fetch_links", return_value=first + second):
             selected_second = main.pull_once()
-        expected = [
-            "https://t.me/shmsannews/3695",
-            "https://t.me/shmsannews/3694",
-        ]
-        self.assertEqual(selected_second, expected)
-        sender = FakeSender()
-        self.assertEqual(main.run_browser_send(sender, selected_second), 0)
-        self.assertEqual(sender.calls, expected)
+        self.assertEqual(selected_second, [link(10044), link(10043)])
 
-    def test_no_new_posts_does_not_replay_old_or_pending_links(self):
-        stale = "https://t.me/shmsannews/3698"
+    def test_no_new_posts_does_not_replay(self):
+        stale = link(10050)
         with open(main.LINKS_PATH, "w", encoding="utf-8") as file:
             file.write(stale + "\n")
         with open(main.PROCESSED_PATH, "w", encoding="utf-8") as file:
             file.write(stale + "\n")
         with patch.object(main, "fetch_links", return_value=[stale]):
-            selected = main.pull_once()
-        self.assertEqual(selected, [])
-        self.assertEqual(main.read_lines(main.LINKS_PATH), [])
-
-    def test_unprocessed_old_links_at_or_before_boundary_are_ignored(self):
-        older = [
-            "https://t.me/shmsannews/3690",
-            "https://t.me/shmsannews/3689",
-            "https://t.me/shmsannews/1000",
-        ]
-        with patch.object(main, "fetch_links", return_value=older):
             self.assertEqual(main.pull_once(), [])
         self.assertEqual(main.read_lines(main.LINKS_PATH), [])
-        self.assertEqual(main.read_lines(main.PROCESSED_PATH), [])
 
-    def test_fatal_stop_does_not_make_unattempted_links_replayable(self):
-        batch = [
-            "https://t.me/shmsannews/3693",
-            "https://t.me/shmsannews/3692",
-            "https://t.me/shmsannews/3691",
-        ]
-        with patch.object(main, "fetch_links", return_value=batch):
-            selected = main.pull_once()
-        stopped = FakeSender("fatal")
-        self.assertEqual(main.run_browser_send(stopped, selected), 1)
-        self.assertEqual(stopped.calls, [batch[0]])
-        with patch.object(main, "fetch_links", return_value=batch):
-            next_run = main.pull_once()
-        self.assertEqual(next_run, [])
-        self.assertEqual(main.read_lines(main.LINKS_PATH), [])
+    def test_parallel_send_calls_every_account_once_per_link(self):
+        calls = []
+
+        def factory(username, password):
+            return FakeSender(username, password, calls=calls)
+
+        links = [link(10045), link(10044)]
+        with patch.object(main, "BrowserSender", factory):
+            result = main.run_browser_send_parallel(ACCOUNTS, links)
+        self.assertEqual(result, 0)
+        # Every link must be sent by every account exactly once.
+        for sent_link in links:
+            users = sorted(u for u, l in calls if l == sent_link)
+            self.assertEqual(users, ["user-1", "user-2", "user-3"])
+        self.assertEqual(len(calls), 6)
+
+    def test_parallel_send_reports_failure_when_any_account_fails(self):
+        def factory(username, password):
+            status = "fail" if username == "user-2" else "ok"
+            return FakeSender(username, password, status=status)
+
+        with patch.object(main, "BrowserSender", factory):
+            result = main.run_browser_send_parallel(ACCOUNTS, [link(10045)])
+        self.assertEqual(result, 1)
 
 
 if __name__ == "__main__":
