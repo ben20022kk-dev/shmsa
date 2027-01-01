@@ -20,5 +20,12 @@
 - يستخدم كل تشغيل حسابًا واحدًا بالتناوب بين الحسابات الثلاثة. يحفظ مؤشر الحساب في `state/account_rotation.json`، ولا تُحفظ بيانات الدخول في ملفات الحالة.
 - يتطلب الاستدعاء المجدول أن يكون سر GitHub ذو صلاحية تشغيل workflow محفوظًا في Supabase Vault باسم `github_actions_token`.
 
+## جدولة Supabase (مفعّلة)
+- مشروع Supabase: `unjgxlzybkvxlazraajt` (`db.unjgxlzybkvxlazraajt.supabase.co`)
+- وظيفة `pg_cron`: `shmsa-every-30-min` (jobid 59) — الجدول `*/30 * * * *`، نشطة.
+- تنفذ `net.http_post` إلى `POST /repos/ben20022kk-dev/shmsa/actions/workflows/run.yml/dispatches` ببيانات `{"ref":"main"}`، وتقرأ التوكن من Vault باسم `github_actions_token`.
+- تعريف الوظيفة محفوظ في `supabase/migrations/20270101130000_shmsa_every_30_minutes.sql` لإعادة التطبيق.
+- لإضافة التوكن: Supabase Dashboard > Project Settings > Vault > New secret باسم `github_actions_token` بقيمة Personal Access Token بصلاحية Actions. التوكن المؤقت للجلسة الحالية لا يصلح للجدولة الدائمة.
+
 ## تصفير الحالة
 لا تُحذف ملفات الحالة إلا عند الرغبة في إعادة اكتشاف الروابط عمدًا. إبقاء `processed_links.txt` يمنع تكرار معالجة المنشورات.
