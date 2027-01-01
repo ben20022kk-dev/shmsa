@@ -79,6 +79,27 @@ class BatchProcessingTests(unittest.TestCase):
             selected_second = main.pull_once()
         self.assertEqual(selected_second, [link(10044), link(10043)])
 
+    def test_run_processes_at_most_five_newest_and_keeps_remainder(self):
+        # 8 pending posts: newest-first order is 10048..10041.
+        discovered = [link(n) for n in range(10041, 10049)]
+        with patch.object(main, "fetch_links", return_value=discovered):
+            first_batch = main.pull_once()
+        self.assertEqual(
+            first_batch,
+            [link(n) for n in (10048, 10047, 10046, 10045, 10044)],
+        )
+        self.assertEqual(len(first_batch), main.MAX_LINKS_PER_RUN)
+        # Remainder must stay pending (not marked processed) for next run.
+        processed = main.read_lines(main.PROCESSED_PATH)
+        for n in (10043, 10042, 10041):
+            self.assertNotIn(link(n), processed)
+        with patch.object(main, "fetch_links", return_value=discovered):
+            second_batch = main.pull_once()
+        self.assertEqual(
+            second_batch,
+            [link(n) for n in (10043, 10042, 10041)],
+        )
+
     def test_no_new_posts_does_not_replay(self):
         stale = link(10050)
         with open(main.LINKS_PATH, "w", encoding="utf-8") as file:

@@ -18,6 +18,9 @@ PROCESSED_PATH = os.path.join(STATE_DIR, "processed_links.txt")
 TARGET_CHANNEL = "aljnoubvoice"
 # 0 = process every currently visible post of the new channel on first run.
 START_AFTER_POST_ID = 0
+# Each scheduled run processes at most this many newest links (x3 accounts).
+# Any remainder stays unprocessed and is picked up by the next run.
+MAX_LINKS_PER_RUN = 5
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
                   "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -72,7 +75,7 @@ def fetch_links():
 def pull_once():
     discovered = fetch_links()
     processed = set(read_lines(PROCESSED_PATH))
-    current_batch = sorted(
+    pending = sorted(
         {
             link for link in discovered
             if post_id(link) is not None
@@ -83,22 +86,26 @@ def pull_once():
         reverse=True,
     )
 
-    if not current_batch:
+    if not pending:
         # No replay: clear a leftover queue from an interrupted prior run.
         write_lines(LINKS_PATH, [])
         log(f"🔎 لا توجد روابط جديدة بعد المنشور {START_AFTER_POST_ID}.")
         return []
 
-    # The queue represents this run's new batch only; the same links will not
-    # be replayed if a later request in the batch fails.
+    # Limit this run to the newest MAX_LINKS_PER_RUN links. Only the batch
+    # being processed now is marked processed; the remainder stays pending
+    # for the next run and is never lost.
+    current_batch = pending[:MAX_LINKS_PER_RUN]
+    remainder_count = len(pending) - len(current_batch)
     write_lines(LINKS_PATH, current_batch)
     write_lines(
         PROCESSED_PATH,
         list(dict.fromkeys(read_lines(PROCESSED_PATH) + current_batch)),
     )
     log(
-        f"🆕 عُثر على {len(current_batch)} روابط جديدة بعد {START_AFTER_POST_ID}؛ "
-        "الترتيب من الأحدث إلى الأقدم."
+        f"🆕 عُثر على {len(pending)} روابط جديدة بعد {START_AFTER_POST_ID}؛ "
+        f"سيعالج هذا التشغيل أحدث {len(current_batch)} فقط"
+        + (f" ويبقى {remainder_count} للتشغيل التالي." if remainder_count else ".")
     )
     return current_batch
 
