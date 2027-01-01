@@ -35,32 +35,32 @@ class BatchProcessingTests(unittest.TestCase):
             status_code = 200
             text = " ".join(
                 f"/shmsannews/{number}"
-                for number in (3393, 3395, 3394, 3381, 3396)
+                for number in (3690, 3692, 3691, 3381, 3693)
             )
 
         with patch.object(main.requests, "get", return_value=Response()):
             self.assertEqual(
                 main.fetch_links(),
                 [
-                    "https://t.me/shmsannews/3396",
-                    "https://t.me/shmsannews/3395",
-                    "https://t.me/shmsannews/3394",
+                    "https://t.me/shmsannews/3693",
+                    "https://t.me/shmsannews/3692",
+                    "https://t.me/shmsannews/3691",
                 ],
             )
 
     def test_first_run_processes_all_new_links_newest_first(self):
         batch = [
-            "https://t.me/shmsannews/3395",
-            "https://t.me/shmsannews/3397",
-            "https://t.me/shmsannews/3394",
-            "https://t.me/shmsannews/3393",
+            "https://t.me/shmsannews/3692",
+            "https://t.me/shmsannews/3694",
+            "https://t.me/shmsannews/3691",
+            "https://t.me/shmsannews/3690",
         ]
         with patch.object(main, "fetch_links", return_value=batch):
             selected = main.pull_once()
         expected = [
-            "https://t.me/shmsannews/3397",
-            "https://t.me/shmsannews/3395",
-            "https://t.me/shmsannews/3394",
+            "https://t.me/shmsannews/3694",
+            "https://t.me/shmsannews/3692",
+            "https://t.me/shmsannews/3691",
         ]
         sender = FakeSender()
         self.assertEqual(selected, expected)
@@ -70,12 +70,12 @@ class BatchProcessingTests(unittest.TestCase):
 
     def test_next_run_processes_only_new_links_after_previous_batch(self):
         first = [
-            "https://t.me/shmsannews/3395",
-            "https://t.me/shmsannews/3394",
+            "https://t.me/shmsannews/3692",
+            "https://t.me/shmsannews/3691",
         ]
         second = [
-            "https://t.me/shmsannews/3398",
-            "https://t.me/shmsannews/3397",
+            "https://t.me/shmsannews/3695",
+            "https://t.me/shmsannews/3694",
         ]
         with patch.object(main, "fetch_links", return_value=first):
             selected_first = main.pull_once()
@@ -84,8 +84,8 @@ class BatchProcessingTests(unittest.TestCase):
         with patch.object(main, "fetch_links", return_value=first + second):
             selected_second = main.pull_once()
         expected = [
-            "https://t.me/shmsannews/3398",
-            "https://t.me/shmsannews/3397",
+            "https://t.me/shmsannews/3695",
+            "https://t.me/shmsannews/3694",
         ]
         self.assertEqual(selected_second, expected)
         sender = FakeSender()
@@ -93,7 +93,7 @@ class BatchProcessingTests(unittest.TestCase):
         self.assertEqual(sender.calls, expected)
 
     def test_no_new_posts_does_not_replay_old_or_pending_links(self):
-        stale = "https://t.me/shmsannews/3401"
+        stale = "https://t.me/shmsannews/3698"
         with open(main.LINKS_PATH, "w", encoding="utf-8") as file:
             file.write(stale + "\n")
         with open(main.PROCESSED_PATH, "w", encoding="utf-8") as file:
@@ -105,8 +105,8 @@ class BatchProcessingTests(unittest.TestCase):
 
     def test_unprocessed_old_links_at_or_before_boundary_are_ignored(self):
         older = [
-            "https://t.me/shmsannews/3393",
-            "https://t.me/shmsannews/3392",
+            "https://t.me/shmsannews/3690",
+            "https://t.me/shmsannews/3689",
             "https://t.me/shmsannews/1000",
         ]
         with patch.object(main, "fetch_links", return_value=older):
@@ -116,9 +116,9 @@ class BatchProcessingTests(unittest.TestCase):
 
     def test_fatal_stop_does_not_make_unattempted_links_replayable(self):
         batch = [
-            "https://t.me/shmsannews/3404",
-            "https://t.me/shmsannews/3403",
-            "https://t.me/shmsannews/3402",
+            "https://t.me/shmsannews/3693",
+            "https://t.me/shmsannews/3692",
+            "https://t.me/shmsannews/3691",
         ]
         with patch.object(main, "fetch_links", return_value=batch):
             selected = main.pull_once()
